@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Control PI – PIC</title>
+
+<!-- ===== ESTILOS ===== -->
+<style>
+    body {
+        margin: 0;
+        padding: 0;
+        background: #eef2f7;
+        font-family: "Segoe UI", sans-serif;
+        text-align: center;
+    }
+
+    h1 {
+        margin-top: 25px;
+        font-size: 34px;
+        color: #2c3e50;
+        font-weight: 700;
+    }
+
+    /* CONTENEDOR DE TARJETAS */
+    .config-grid {
+        display: flex;
+        justify-content: center;
+        gap: 30px;
+        margin: 30px auto;
+        flex-wrap: wrap;
+        max-width: 1100px;
+    }
+
+    .card {
+        background: white;
+        border-radius: 14px;
+        padding: 20px;
+        width: 290px;
+        box-shadow: 0 8px 25px rgba(0,0,0,0.15);
+        text-align: center;
+    }
+
+    .card h2 {
+        font-size: 20px;
+        margin-bottom: 10px;
+        color: #34495e;
+        font-weight: 600;
+    }
+
+    input[type="number"] {
+        width: 100%;
+        padding: 10px;
+        margin-top: 8px;
+        font-size: 17px;
+        border: 2px solid #d0d7e2;
+        border-radius: 8px;
+        outline: none;
+        transition: all 0.2s;
+    }
+
+    input[type="number"]:focus {
+        border-color: #4a90e2;
+    }
+
+    .apply-btn {
+        margin-top: 25px;
+        padding: 14px 40px;
+        border: none;
+        border-radius: 10px;
+        background: #28a745;
+        color: white;
+        font-size: 20px;
+        font-weight: bold;
+        cursor: pointer;
+        transition: 0.2s;
+    }
+
+    .apply-btn:hover {
+        background: #1e7e34;
+    }
+
+    /* GRAFICO */
+    .chart-container {
+        margin: 40px auto;
+        max-width: 1250px;
+        background: white;
+        padding: 20px;
+        border-radius: 14px;
+        box-shadow: 0 8px 25px rgba(0,0,0,0.1);
+    }
+</style>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body>
+
+<h1>Control PI – PIC</h1>
+
+<div class="config-grid">
+
+    <div class="card">
+        <h2>Kp (Proporcional)</h2>
+        <input id="kp" type="number" step="0.0001" value="0">
+    </div>
+
+    <div class="card">
+        <h2>Ki (Integral)</h2>
+        <input id="ki" type="number" step="0.0001" value="0">
+    </div>
+
+    <div class="card">
+        <h2>Vref (Voltaje)</h2>
+        <input id="vref" type="number" step="0.1" value="0">
+    </div>
+
+</div>
+
+<!-- BOTÓN PRINCIPAL -->
+<button class="apply-btn" onclick="aplicarCambios()">Aplicar Cambios</button>
+
+
+<!-- GRAFICA -->
+<div class="chart-container">
+    <canvas id="myChart"></canvas>
+</div>
+
+
+<script>
+/* ====== FUNCIONES DE ENVÍO ====== */
+function aplicarCambios() {
+    let kp  = document.getElementById("kp").value.replace(",", ".");
+    let ki  = document.getElementById("ki").value.replace(",", ".");
+    let ref = document.getElementById("vref").value.replace(",", ".");
+
+    fetch("/set_kp?value=" + kp);
+    fetch("/set_ki?value=" + ki);
+    fetch("/set_ref?value=" + ref);
+
+    // Finalmente aplicar
+    fetch("/apply");
+}
+
+
+/* ====== CONFIG GRAFICA ====== */
+const ctx = document.getElementById("myChart");
+
+const data = {
+    labels: [],
+    datasets: [
+        { label: "Vref (Ref)", borderColor: "red", data: [], fill: false },
+        { label: "Vout (Real)", borderColor: "blue", data: [], fill: false },
+        { label: "Duty (%)", borderColor: "green", data: [], fill: false, yAxisID: "dutyAxis" }
+    ]
+};
+
+const chart = new Chart(ctx, {
+    type: "line",
+    data: data,
+    options: {
+        responsive: true,
+
+        // 🚫 DESACTIVAR TODAS LAS ANIMACIONES
+        animation: false,
+        transitions: {
+            active: {
+                animation: { duration: 0 }
+            }
+        },
+
+        interaction: {
+            mode: "index",
+            intersect: false
+        },
+
+        plugins: {
+            legend: { position: "top" }
+        },
+
+        scales: {
+            y: {
+                beginAtZero: true,
+                max: 25,
+                title: { display: true, text: "Voltaje (V)" }
+            },
+            dutyAxis: {
+                position: "right",
+                beginAtZero: true,
+                max: 100,
+                title: { display: true, text: "Duty (%)" }
+            },
+            x: {
+                title: { display: true, text: "Tiempo (HH:MM:SS)" },
+                ticks: {
+                    maxRotation: 45,
+                    minRotation: 45,
+                    autoSkip: true
+                }
+            }
+        }
+    }
+});
+
+
+/* ====== TELEMETRÍA ====== */
+function actualizarGrafica() {
+    fetch("/telemetry")
+        .then((r) => r.text())
+        .then((txt) => {
+
+            // VALIDACIÓN: ignorar telemetría vacía o ilegible
+            if (!txt || txt.length < 5 || !txt.includes(",")) {
+                console.warn("Telemetría inválida", txt);
+                setTimeout(actualizarGrafica, 400);
+                return;
+            }
+
+            let parts = txt.split(",");
+            if (parts.length !== 3) {
+                console.warn("Telemetría corrupta:", txt);
+                setTimeout(actualizarGrafica, 200);
+                return;
+            }
+
+            let ref = Number(parts[0]);
+            let vout = Number(parts[1]);
+            let duty = Number(parts[2]);
+
+            if (isNaN(ref) || isNaN(vout) || isNaN(duty)) {
+                console.warn("Valores NaN:", txt);
+                setTimeout(actualizarGrafica, 200);
+                return;
+            }
+
+            // ====================== NUEVO BLOQUE CORREGIDO ======================
+            if (!isNaN(ref) && !isNaN(vout) && !isNaN(duty)) {
+
+                let now = new Date();
+                let tiempo = now.toLocaleTimeString("es-CO", { hour12: false });
+
+                data.labels.push(tiempo);
+                data.datasets[0].data.push(ref);
+                data.datasets[1].data.push(vout);
+                data.datasets[2].data.push(duty);
+
+                if (data.labels.length > 300) {
+                    let exceso = data.labels.length - 300;
+                    data.labels.splice(0, exceso);
+                    data.datasets.forEach(ds =>
+                        ds.data.splice(0, exceso)
+                    );
+                }
+
+                chart.update();
+            }
+        })
+        .catch((err) => {
+            console.error("Error fetch:", err);
+        });
+
+    setTimeout(actualizarGrafica, 350);
+}
+
+actualizarGrafica();
+</script>
+
+</body>
+</html>
